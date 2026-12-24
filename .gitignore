@@ -1,0 +1,9 @@
+*.mkp
+__pycache__/
+*.py[cod]
+*.tar
+info
+info.json
+.env
+.venv/
+.ruff_cache/

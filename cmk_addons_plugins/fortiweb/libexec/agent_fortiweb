@@ -1,0 +1,251 @@
+#!/usr/bin/env python3
+"""
+Read FortiWeb v2 monitoring data over HTTPS.
+
+Read system status, policy configuration and pool members.
+Keep only monitoring fields in the Checkmk section.
+"""
+import argparse
+import base64
+import http.client
+import json
+from pathlib import Path
+import ssl
+import sys
+import time
+from urllib.parse import urlencode
+
+# Limit agent output to monitoring fields, especially for certificates.
+VERSION_FIELDS = (
+    "engineVersion", "antivirusEnginVersion", "antivirusEngineVersion", "buildNumber", "regularVirusDatabaseVersion",
+    "exVirusDatabaseVersion", "reputationBuildNumber", "databaseVersion", "sandboxCloudVersion",
+    "geodbVersion", "fuzzyWebshellVersion", "knownBotVersion",
+)
+LICENSE_FIELDS = ("is_valid", "expired", "lastUpdateTime", "engineLastUpdateTime", *VERSION_FIELDS)
+ENDPOINTS = {
+    "system": ("system/status.systemstatus", "hostName firmwareVersion serialNumber operationMode haStatus up_days up_hrs up_mins vmLicense"),
+    "resources": ("system/status.systemresource", "cpu mem diskUsage logDisk dbStatus sessionCount connCntPerSec"),
+    "ha": ("system/status.hastatus", "cfg_sync_state"),
+    "interfaces": ("system/network.interface", "name status linkStatus type de ipv4Netmask mac"),
+    "certificates": ("system/certificate.local", "name status validTo q_ref"),
+    "licenses": ("system/config.fortiguard", ""),
+    "policies": ("policy/policystatus", "name status protocol sessionCount connCntPerSec client_rtt server_rtt app_response_time"),
+}
+BACKEND = "pool ipDomainName port healthCheckStatus status sessionCount server_rtt app_response_time"
+
+
+def collect(get):
+    """
+    Collect system, interface, policy and license data without registration details and resolve ambiguous backend probes.
+
+    Input:
+        get: Callable returning the decoded API response for a relative path.
+
+    Output:
+        Filtered results with interface sample times in Unix seconds and per-query errors.
+
+    """
+    data = {"errors": [], "backends": {}}
+    for key, (path, fields) in ENDPOINTS.items():
+        try:
+            result = get(path)["results"]
+            if key == "licenses":
+                update = {k: result[k] for k in ("updateStatus", "scheduled", "isUpdating") if k in result}
+                if update:
+                    data["fortiguard_update"] = update
+                data[key] = {
+                    name: {k: row[k] for k in LICENSE_FIELDS if k in row}
+                    for name, row in result.items() if isinstance(row, dict) and ("is_valid" in row or any(k in row for k in VERSION_FIELDS))
+                }
+            elif key in ("interfaces", "certificates", "policies"):
+                data[key] = [select(row, fields) for row in result]
+            else:
+                data[key] = select(result, fields)
+        except (ValueError, KeyError, TypeError, AttributeError, OSError, http.client.HTTPException):
+            if key == "system":
+                raise
+            data["errors"].append(path)
+
+    if data.get("interfaces"):
+        try:
+            ports = get("system/status.systemoperation")["results"]["network"]
+            sampled = time.time()
+            counters = {}
+            for port in ports:
+                name = port.get("id") or port.get("name")
+                if name:
+                    counters[name] = {key: port[key] for key in (
+                        "speedDuplex", "alias", "rx_bytes", "tx_bytes", "rx", "tx",
+                        "rx_errors", "tx_errors") if key in port}
+            for interface in data["interfaces"]:
+                if interface["name"] in counters:
+                    interface.update(counters[interface["name"]], sampled=sampled)
+        except (ValueError, KeyError, TypeError, AttributeError, OSError, http.client.HTTPException):
+            data["errors"].append("system/status.systemoperation")
+
+    config_path = "cmdb/server-policy/policy"
+    configs = {}
+    if data.get("policies"):
+        try:
+            configs = {row["name"]: row for row in get(config_path)["results"]}
+        except (ValueError, KeyError, TypeError, AttributeError, OSError, http.client.HTTPException):
+            data["errors"].append(config_path)
+
+    for policy in data.get("policies", []):
+        if policy.get("status") != "enable":
+            continue
+        name = policy["name"]
+        config = configs.get(name, {})
+        for field in ("deployment-mode", "vserver", "server-pool"):
+            if config.get(field):
+                policy[field] = config[field]
+        if str(policy.get("deployment-mode")).lower() == "http-content-routing":
+            path = config_path + "/http-content-routing-list?" + urlencode({"mkey": name})
+            try:
+                routes = get(path)["results"]
+                policy["routes"] = [route["content-routing-policy-name"] for route in routes]
+            except (ValueError, KeyError, TypeError, AttributeError, OSError, http.client.HTTPException):
+                data["errors"].append(path)
+        try:
+            rows = get("policy/policystatus.detail?" + urlencode({"policy_name": name}))["results"]
+            data["backends"][name] = [select(row, BACKEND) for row in rows]
+        except (ValueError, KeyError, TypeError, AttributeError, OSError, http.client.HTTPException):
+            data["errors"].append("policy/policystatus.detail " + name)
+    resolve_health_checks(get, data)
+    return data
+
+
+def resolve_health_checks(get, data):
+    """
+    Resolve inherited and explicit probes when runtime health monitoring is unclear.
+
+    Input:
+        get: Callable returning a decoded API response for a relative path.
+        data: Snapshot containing backend records grouped by policy and an error list.
+
+    Output:
+        None. Adds matched probe names and inheritance flags or records failed queries.
+
+    """
+    pending = {}
+    for members in data["backends"].values():
+        for member in members:
+            if member.get("healthCheckStatus") != "enable":
+                pending.setdefault(member["pool"], []).append(member)
+    if not pending:
+        return
+    path = "cmdb/server-policy/server-pool"
+    try:
+        pools = {pool["name"]: pool.get("health") for pool in get(path)["results"]}
+    except (ValueError, KeyError, TypeError, AttributeError, OSError, http.client.HTTPException):
+        data["errors"].append(path)
+        return
+    for name, members in pending.items():
+        query = path + "/pserver-list?" + urlencode({"mkey": name})
+        try:
+            servers = get(query)["results"]
+            for member in members:
+                host = member.get("ipDomainName")
+                matches = [server for server in servers if host and host in (server.get("ip"), server.get("domain"))
+                           and str(server.get("port")) == str(member.get("port"))]
+                if len(matches) != 1:
+                    continue
+                server = matches[0]
+                inherit = server.get("health-check-inherit")
+                if inherit not in ("enable", "disable"):
+                    continue
+                probe = pools.get(name) if inherit == "enable" else server.get("health")
+                if isinstance(probe, str):
+                    member["healthProbe"] = probe.strip()
+                    member["healthInherited"] = inherit == "enable"
+        except (ValueError, KeyError, TypeError, AttributeError, OSError, http.client.HTTPException):
+            data["errors"].append(query)
+
+
+def select(row, fields):
+    """
+    Keep documented fields from one API object.
+
+    Input:
+        row: Decoded object.
+        fields: Space-separated field names.
+
+    Output:
+        Filtered dictionary. Raises ValueError for an unusable object.
+
+    """
+    if not isinstance(row, dict) or fields.split()[0] not in row:
+        raise ValueError("Invalid monitoring response")
+    return {key: row[key] for key in fields.split() if key in row}
+
+
+def main():
+    """
+    Read credentials, poll FortiWeb and write one Checkmk section.
+
+    Input:
+        None.
+
+    Output:
+        None. Prints agent data on success and exits with an error on failure.
+
+    """
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--address", required=True)
+    parser.add_argument("--user", required=True)
+    credentials = parser.add_mutually_exclusive_group(required=True)
+    credentials.add_argument("--password-id")
+    credentials.add_argument("--password-stdin", action="store_true")
+    parser.add_argument("--port", type=int, default=443)
+    parser.add_argument("--timeout", type=int, default=10)
+    parser.add_argument("--no-cert-check", action="store_true")
+    args = parser.parse_args()
+    if args.password_id:
+        from cmk.utils.password_store import lookup
+        ident, path = args.password_id.split(":", 1)
+        password = lookup(Path(path), ident)
+    else:
+        password = sys.stdin.readline().rstrip("\r\n")
+    if not password:
+        parser.error("Missing password")
+    auth = json.dumps({"username": args.user, "password": password, "vdom": "root"})
+    headers = {"Authorization": base64.b64encode(auth.encode()).decode("ascii")}
+    context = ssl.create_default_context()
+    if args.no_cert_check:
+        context.check_hostname = False
+        context.verify_mode = ssl.CERT_NONE
+    connection = http.client.HTTPSConnection(args.address, args.port, timeout=args.timeout, context=context)
+
+    def get(path):
+        """
+        Fetch one monitoring endpoint without following redirects.
+
+        Input:
+            path: Relative endpoint and optional encoded query string.
+
+        Output:
+            Decoded JSON object for a successful HTTPS request.
+
+        """
+        try:
+            connection.request("GET", "/api/v2.0/" + path, headers=headers)
+            response = connection.getresponse()
+            if response.status != 200:
+                raise OSError(f"HTTP {response.status}")
+            return json.loads(response.read())
+        except Exception:
+            connection.close()
+            raise
+
+    try:
+        data = collect(get)
+    except (ValueError, KeyError, TypeError, OSError, http.client.HTTPException) as error:
+        sys.exit(f"FortiWeb system status unavailable ({type(error).__name__}): {error}")
+    finally:
+        connection.close()
+    print("<<<fortiweb:sep(0)>>>")
+    print(json.dumps(data))
+
+
+if __name__ == "__main__":
+    main()

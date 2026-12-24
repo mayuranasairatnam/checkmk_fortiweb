@@ -1,0 +1,16 @@
+{
+  "name": "check_fortiweb",
+  "title": "FortiWeb",
+  "files": {
+    "cmk_addons_plugins": [
+      "fortiweb/LICENSE",
+      "fortiweb/agent_based/fortiweb.py",
+      "fortiweb/graphing/fortiweb.py",
+      "fortiweb/libexec/agent_fortiweb",
+      "fortiweb/rulesets/check_parameters.py",
+      "fortiweb/rulesets/special_agent.py",
+      "fortiweb/server_side_calls/fortiweb.py"
+    ]
+  },
+  "executable": "fortiweb/libexec/agent_fortiweb"
+}
