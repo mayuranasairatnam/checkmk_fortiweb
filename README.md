@@ -2,25 +2,22 @@
 
 [<img src="docs/assets/octicons/download-16.svg" width="16" height="16" alt=""> Download MKP](https://github.com/mayuranasairatnam/checkmk_fortiweb/releases/latest) · [<img src="docs/assets/octicons/book-16.svg" width="16" height="16" alt=""> Installation](#installation)
 
-[<img src="docs/assets/octicons/bug-16.svg" width="16" height="16" alt=""> Report a Bug](CONTRIBUTING.md) · [<img src="docs/assets/octicons/light-bulb-16.svg" width="16" height="16" alt=""> Request a Feature](CONTRIBUTING.md) · [<img src="docs/assets/octicons/git-pull-request-16.svg" width="16" height="16" alt=""> Contribute](CONTRIBUTING.md)
+[<img src="docs/assets/octicons/bug-16.svg" width="16" height="16" alt=""> Report a Bug](https://github.com/mayuranasairatnam/checkmk_fortiweb/issues/new?title=Bug%3A%20) · [<img src="docs/assets/octicons/light-bulb-16.svg" width="16" height="16" alt=""> Request a Feature](https://github.com/mayuranasairatnam/checkmk_fortiweb/issues/new?title=Feature%3A%20) · [<img src="docs/assets/octicons/git-pull-request-16.svg" width="16" height="16" alt=""> Contribute](CONTRIBUTING.md)
 
 ---
 
-Author: **Mayuran Asairatnam** · Package: **check_fortiweb** · Version: **1.0.0**
+Author: **Mayuran Asairatnam** · Package: **check_fortiweb** · Version: **1.0.1**
 
-Monitor FortiWeb through the read-only HTTPS Monitor API v2.0.
+Monitor FortiWeb with a native Checkmk special agent.
+The agent runs on the Checkmk server and queries the FortiWeb Monitor API over HTTPS.
 
 ## Monitoring scope
 
 | Service | Measurements and alert levels |
 | --- | --- |
 | FortiWeb API | WARN if an optional API request fails |
-| FortiWeb System Hostname | Appliance hostname |
+| FortiWeb System Summary | Hostname, platform model, HA mode and operation mode with local and available HA peer serials in the summary and details |
 | FortiWeb System Version | Firmware version and build |
-| FortiWeb System Serial Number | Appliance serial number |
-| FortiWeb System Platform Type | Hardware or virtual platform |
-| FortiWeb System Operation Mode | Appliance operating mode |
-| FortiWeb System HA Mode | High availability mode |
 | FortiWeb HA | Configuration synchronization status |
 | FortiWeb Uptime | Time since the last restart |
 | FortiWeb Resources | CPU, memory and disk utilization. Default WARN at 80%, CRIT at 90% |

@@ -44,12 +44,7 @@ SIGNATURE_FIELDS = {
 NO_DATE = (None, "", "1969-12-31", "1970-01-01")
 SIGNATURE_AGE = ("fixed", (7.0, 14.0))
 SYSTEM_FIELDS = {
-    "FortiWeb System Hostname": "hostName",
     "FortiWeb System Version": "version",
-    "FortiWeb System Serial Number": "serialNumber",
-    "FortiWeb System Platform Type": "platform",
-    "FortiWeb System Operation Mode": "operationMode",
-    "FortiWeb System HA Mode": "haStatus",
 }
 RESOURCES = (
     ("CPU usage", "cpu", "fortiweb_cpu_percent"),
@@ -77,7 +72,7 @@ def parse_fortiweb(string_table):
         string_table: Single JSON line from the special agent.
 
     Output:
-        Mapping of items to their category and monitoring data, including member lists for backend pools.
+        Mapping of System Summary and other items to their category and monitoring data, including member lists for backend pools.
 
     """
     data = json.loads(string_table[0][0])
@@ -88,6 +83,7 @@ def parse_fortiweb(string_table):
         system["version"] = version[1]
         system["platform"] = firmware[:version.start()].strip()
     items = {"FortiWeb API": ("API", data["errors"]), "FortiWeb Uptime": ("Uptime", system)}
+    items["FortiWeb System Summary"] = ("Overview", system)
     for item in SYSTEM_FIELDS:
         items[item] = ("System", system)
     if "vmLicense" in data["system"]:
@@ -127,18 +123,18 @@ def parse_fortiweb(string_table):
 
 def host_labels_fortiweb(section):
     """
-    Derive Fortinet host labels from the FortiWeb System Hostname record.
+    Derive Fortinet host labels from the FortiWeb System Summary record.
 
     Input:
         section: Indexed FortiWeb snapshot.
 
     Output:
-        Yields vendor and product plus recognized platform, deployment, version and HA labels.
+        Yields vendor, product and available model, deployment, version and HA labels.
 
     """
     yield HostLabel("cmk/vendor", "fortinet")
     yield HostLabel("fortinet/product", "fortiweb")
-    system = section["FortiWeb System Hostname"][1]
+    system = section["FortiWeb System Summary"][1]
     platform = system.get("platform", "").upper()
     model = re.fullmatch(r"(?:FORTIWEB|FWB)[ -]?(VM(?:\d+)?|\d+[A-Z0-9-]*)", platform)
     if model:
@@ -396,7 +392,8 @@ def check_fortiweb(item, params, section):
         section: Indexed FortiWeb snapshot.
 
     Output:
-        Yields monitoring results and metrics, including session counts and connection rates.
+        Yields System Summary with operation mode and local and HA serial numbers or other results and metrics.
+        A missing operation mode sets System Summary to UNKNOWN.
 
     """
     if item == "System":
@@ -409,14 +406,34 @@ def check_fortiweb(item, params, section):
     if kind == "API":
         yield Result(state=State.WARN if row else State.OK,
                      summary="Failed queries: " + ", ".join(row) if row else "All queries succeeded")
+    elif kind == "Overview":
+        values = []
+        for field in ("hostName", "platform", "serialNumber", "haStatus"):
+            value = row.get(field)
+            values.append(value.strip() if isinstance(value, str) and value.strip() else "unavailable")
+        hostname, platform, serial, mode = values
+        if all(value == "unavailable" for value in values):
+            yield Result(state=State.UNKNOWN, summary="System information unavailable")
+            return
+        details = f"Hostname: {hostname}\nPlatform Model: {platform}\nSerial Number: {serial}\nHA Mode: {mode}"
+        operation = str(row.get("operationMode") or "").strip()
+        state = State.OK if operation else State.UNKNOWN
+        operation = operation or "unavailable"
+        details += f"\nOperation Mode: {operation}"
+        summary = f"Hostname: {hostname}, Platform Model: {platform}, SN: {serial}, HA: {mode}, Operation Mode: {operation}"
+        normalized = mode.lower().replace("-", "").replace(" ", "")
+        if normalized not in ("standalone", "disabled", "0") and (mode != "unavailable" or row.get("ha_peer_serials")):
+            peers = ", ".join(row.get("ha_peer_serials", [])) or "unavailable"
+            if row.get("ha_peer_serials"):
+                summary += f", HA SN: {peers}"
+            details += f"\nHA peer serial numbers: {peers}"
+        yield Result(state=state, summary=summary, details=details)
     elif kind == "System":
         value = str(row.get(SYSTEM_FIELDS[item]) or "").strip()
         if not value:
             yield Result(state=State.UNKNOWN, summary=f"Missing field: {item}")
-        elif item == "FortiWeb System Version":
-            yield Result(state=State.OK, summary=value, details=row["firmwareVersion"])
         else:
-            yield Result(state=State.OK, summary=value)
+            yield Result(state=State.OK, summary=value, details=row["firmwareVersion"])
     elif kind == "Uptime":
         try:
             seconds = sum(int(row[k]) * factor for k, factor in

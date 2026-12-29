@@ -34,6 +34,35 @@ ENDPOINTS = {
 BACKEND = "pool ipDomainName port healthCheckStatus status sessionCount server_rtt app_response_time"
 
 
+def ha_peer_serials(status, local_serial):
+    """
+    Extract only serial numbers from HA status fields and nested member records.
+
+    Input:
+        status: Decoded HA status object.
+        local_serial: Local appliance serial number to exclude.
+
+    Output:
+        Sorted list of distinct nonempty peer serial numbers.
+
+    """
+    serials = set()
+    pending = [status]
+    while pending:
+        record = pending.pop()
+        if isinstance(record, list):
+            pending.extend(record)
+        elif isinstance(record, dict):
+            for key, value in record.items():
+                if isinstance(value, (dict, list)):
+                    pending.append(value)
+                elif isinstance(value, str) and key.lower().replace("_", "").replace("-", "") in (
+                    "serialnumber", "serial", "sn", "peerserialnumber", "peerserial", "peersn"
+                ):
+                    serials.add(value.strip())
+    return sorted(serials - {"", str(local_serial).strip()})
+
+
 def collect(get):
     """
     Collect system, interface, policy and license data without registration details and resolve ambiguous backend probes.
@@ -42,7 +71,7 @@ def collect(get):
         get: Callable returning the decoded API response for a relative path.
 
     Output:
-        Filtered results with interface sample times in Unix seconds and per-query errors.
+        Filtered results with HA peer serials, interface sample times in Unix seconds and per-query errors.
 
     """
     data = {"errors": [], "backends": {}}
@@ -60,6 +89,8 @@ def collect(get):
             elif key in ("interfaces", "certificates", "policies"):
                 data[key] = [select(row, fields) for row in result]
             else:
+                if key == "ha":
+                    data["system"]["ha_peer_serials"] = ha_peer_serials(result, data["system"].get("serialNumber"))
                 data[key] = select(result, fields)
         except (ValueError, KeyError, TypeError, AttributeError, OSError, http.client.HTTPException):
             if key == "system":

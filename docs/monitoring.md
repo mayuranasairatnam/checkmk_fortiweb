@@ -1,6 +1,6 @@
 # Services, metrics and thresholds
 
-[README](../README.md) · [Installation](installation.md) · [Authentication](authentication.md)
+[← README](../README.md) · [Installation](installation.md) · [Authentication](authentication.md) · [Development](development.md)
 
 ## Deployment and feature support
 
@@ -8,6 +8,8 @@ One host represents one FortiWeb management address. The agent uses only the
 HTTPS Monitor API. Each collection produces one snapshot. The standalone
 FortiWeb-VM 7.6.8 test covered one policy and three backend servers.
 **FortiWeb HA** checks synchronization separately from the reported HA mode.
+
+## Host labels
 
 Host label discovery supplies `cmk/vendor=fortinet` and `fortinet/product=fortiweb`.
 Recognized fields also supply `fortinet/model` (for example `FWB-VM`),
@@ -22,9 +24,8 @@ reports the outcome of the requests.
 
 | FortiWeb service | Monitor API path | Evaluation |
 | --- | --- | --- |
-| FortiWeb System Hostname, FortiWeb System Serial Number | system/status.systemstatus | Separate identity services |
-| FortiWeb System Version, FortiWeb System Platform Type | system/status.systemstatus | Version and platform with full firmware build in version details |
-| FortiWeb System Operation Mode, FortiWeb System HA Mode | system/status.systemstatus | Operating mode and HA configuration |
+| FortiWeb System Summary | system/status.systemstatus and system/status.hastatus | Hostname, platform model, HA mode and operation mode with local and available HA peer serials in the summary and details |
+| FortiWeb System Version | system/status.systemstatus | Version with full firmware build in details |
 | FortiWeb Uptime | system/status.systemstatus | Running time and the `uptime` metric in seconds |
 | FortiWeb License VM | system/status.systemstatus | VM license validity |
 | FortiWeb Resources | system/status.systemresource | WARN at 80%, CRIT at 90% |
@@ -125,6 +126,14 @@ counters, which the tested VM did not provide.
 
 The RTT graph includes the client line when the policy reports it. Backend
 services only need server RTT. Timing graphs use the original API values. Text fields such as firmware version have no performance graph.
+
+## Perf-O-Meters
+
+Service views include Perf-O-Meters for CPU, memory, disk, remaining lifetime, sessions, response times and interface traffic.
+Checkmk selects a matching display from the metrics reported by each service.
+The focus range controls the scale and does not change alert thresholds.
+Traffic displays show incoming traffic on the left and outgoing traffic on the right.
+The stacked resource display places CPU above memory. Individual resource metrics also have single bars.
 
 ## Troubleshooting
 

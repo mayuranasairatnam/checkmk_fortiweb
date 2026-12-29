@@ -1,6 +1,6 @@
 # Installation and configuration
 
-[README](../README.md) · [Authentication](authentication.md) · [Monitoring](monitoring.md) · [Development](development.md)
+[← README](../README.md) · [Authentication](authentication.md) · [Monitoring](monitoring.md) · [Development](development.md)
 
 ## Requirements
 
@@ -8,7 +8,7 @@ Use Checkmk 2.4 or 2.5 with HTTPS access to the FortiWeb management address. Pre
 
 ## Install the package
 
-Run `python3 -B build_mkp.py` in the project root. Upload and enable `check_fortiweb-1.0.0.mkp` under **Setup → Maintenance → Extension packages**.
+Run `python3 -B build_mkp.py` in the project root. Upload and enable `check_fortiweb-1.0.1.mkp` under **Setup → Maintenance → Extension packages**.
 
 ## Configure the host and rule
 

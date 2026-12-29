@@ -1,6 +1,6 @@
 # Authentication and API access
 
-[README](../README.md) · [Installation](installation.md) · [Monitoring](monitoring.md)
+[← README](../README.md) · [Installation](installation.md) · [Monitoring](monitoring.md) · [Development](development.md)
 
 ## Required account and permissions
 
@@ -18,7 +18,7 @@ The agent resolves the password reference at runtime and sends Base64-encoded JS
 
 The agent sends GET requests under `/api/v2.0/`. The [service table](monitoring.md#monitoring-scope-and-services) lists the endpoints. Each enabled policy adds one `policy/policystatus.detail` request with the policy name in `policy_name`.
 
-## Error handling and password protection
+## Error handling and credential protection
 
 If the system status request fails, collection stops. **FortiWeb API** reports other failed queries while the remaining services continue to receive data. For manual tests, pass the password from a secret manager through `--password-stdin`. Remove device and backend identifiers before sharing output.
 

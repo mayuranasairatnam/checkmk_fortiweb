@@ -13,7 +13,7 @@ import tarfile
 
 ROOT = Path(__file__).resolve().parent
 NAME = 'check_fortiweb'
-VERSION = '1.0.0'
+VERSION = '1.0.1'
 TITLE = 'FortiWeb'
 DESCRIPTION = 'FortiWeb system, WAF and backend monitoring over HTTPS.'
 DOWNLOAD_URL = ''

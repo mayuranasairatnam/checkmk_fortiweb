@@ -6,7 +6,7 @@ Define graphs for resource usage, interface traffic and remaining lifetime.
 from cmk.graphing.v1 import Title
 from cmk.graphing.v1.graphs import Graph, MinimalRange
 from cmk.graphing.v1.metrics import Color, DecimalNotation, Metric, StrictPrecision, Unit
-from cmk.graphing.v1.perfometers import Closed, FocusRange, Perfometer
+from cmk.graphing.v1.perfometers import Bidirectional, Closed, FocusRange, Open, Perfometer, Stacked
 
 COUNT = Unit(DecimalNotation(""), StrictPrecision(0))
 # The monitor schema does not specify timing units.
@@ -48,6 +48,13 @@ graph_fortiweb_memory = Graph(
 graph_fortiweb_disk = Graph(
     name="fortiweb_disk", title=Title("FortiWeb Disk usage"),
     simple_lines=["fortiweb_disk_percent"], minimal_range=RESOURCE_RANGE)
+perfometer_fortiweb_resources = Stacked(
+    name="fortiweb_resources",
+    upper=Perfometer(name="fortiweb_resources_cpu", focus_range=FocusRange(Closed(0), Closed(100)),
+                     segments=["fortiweb_cpu_percent"]),
+    lower=Perfometer(name="fortiweb_resources_memory", focus_range=FocusRange(Closed(0), Closed(100)),
+                     segments=["fortiweb_memory_percent"]),
+)
 perfometer_fortiweb_cpu = Perfometer(
     name="fortiweb_cpu", focus_range=FocusRange(Closed(0), Closed(100)), segments=["fortiweb_cpu_percent"])
 graph_fortiweb_days = Graph(
@@ -107,3 +114,42 @@ metric_fortiweb_tx_errors = Metric(
 graph_fortiweb_interface_errors = Graph(
     name="fortiweb_interface_errors", title=Title("Interface errors"),
     simple_lines=["fortiweb_rx_errors", "fortiweb_tx_errors"])
+
+perfometer_fortiweb_memory_percent = Perfometer(
+    name="fortiweb_memory_percent", focus_range=FocusRange(Closed(0), Closed(100)), segments=["fortiweb_memory_percent"],
+)
+perfometer_fortiweb_disk_percent = Perfometer(
+    name="fortiweb_disk_percent", focus_range=FocusRange(Closed(0), Closed(100)), segments=["fortiweb_disk_percent"],
+)
+perfometer_fortiweb_days = Perfometer(
+    name="fortiweb_days", focus_range=FocusRange(Open(0), Open(365)), segments=["fortiweb_days"],
+)
+perfometer_fortiweb_sessioncount = Perfometer(
+    name="fortiweb_sessioncount", focus_range=FocusRange(Closed(0), Open(100)), segments=["fortiweb_sessioncount"],
+)
+perfometer_fortiweb_conncntpersec = Perfometer(
+    name="fortiweb_conncntpersec", focus_range=FocusRange(Closed(0), Open(100)), segments=["fortiweb_conncntpersec"],
+)
+perfometer_fortiweb_client_rtt = Perfometer(
+    name="fortiweb_client_rtt", focus_range=FocusRange(Closed(0), Open(100)), segments=["fortiweb_client_rtt"],
+)
+perfometer_fortiweb_server_rtt = Perfometer(
+    name="fortiweb_server_rtt", focus_range=FocusRange(Closed(0), Open(100)), segments=["fortiweb_server_rtt"],
+)
+perfometer_fortiweb_app_response_time = Perfometer(
+    name="fortiweb_app_response_time", focus_range=FocusRange(Closed(0), Open(100)), segments=["fortiweb_app_response_time"],
+)
+perfometer_fortiweb_in_usage_pair = Bidirectional(
+    name="fortiweb_in_usage_pair",
+    left=Perfometer(name="fortiweb_in_usage_pair_left", focus_range=FocusRange(Closed(0), Closed(100)),
+                    segments=["fortiweb_in_usage"]),
+    right=Perfometer(name="fortiweb_in_usage_pair_right", focus_range=FocusRange(Closed(0), Closed(100)),
+                     segments=["fortiweb_out_usage"]),
+)
+perfometer_fortiweb_if_in_bps_pair = Bidirectional(
+    name="fortiweb_if_in_bps_pair",
+    left=Perfometer(name="fortiweb_if_in_bps_pair_left", focus_range=FocusRange(Closed(0), Open(1000000)),
+                    segments=["fortiweb_if_in_bps"]),
+    right=Perfometer(name="fortiweb_if_in_bps_pair_right", focus_range=FocusRange(Closed(0), Open(1000000)),
+                     segments=["fortiweb_if_out_bps"]),
+)

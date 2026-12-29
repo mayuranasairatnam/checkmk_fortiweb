@@ -64,7 +64,7 @@ class MonitoringTests(unittest.TestCase):
             None.
 
         Output:
-            None. Verifies service names, summaries and discovery during a partial API failure.
+            None. Checks discovery without a separate operation mode service during a partial API failure.
 
         """
         responses = {
@@ -103,8 +103,7 @@ class MonitoringTests(unittest.TestCase):
         section = parse([[json.dumps(data)]])
         items = {s.item for s in plugin.discovery_function(section)}
         self.assertTrue(all(item.startswith("FortiWeb ") for item in items))
-        self.assertEqual(items, {"FortiWeb System Hostname", "FortiWeb System Version", "FortiWeb System Serial Number",
-                                 "FortiWeb System Platform Type", "FortiWeb System Operation Mode", "FortiWeb System HA Mode",
+        self.assertEqual(items, {"FortiWeb System Summary", "FortiWeb System Version",
                                  "FortiWeb Uptime", "FortiWeb License VM", "FortiWeb API", "FortiWeb HA", "FortiWeb Resources",
                                  "FortiWeb Storage", "FortiWeb Sessions", "FortiWeb Policy A & B",
                                  "FortiWeb Backend A & B / web"})
@@ -253,9 +252,32 @@ class MonitoringTests(unittest.TestCase):
         self.assertEqual(result.state, 3)
         self.assertIn("Health check: Unavailable", result.summary)
 
+    def test_ha_summary_serials(self):
+        """
+        Check FortiWeb HA serial numbers from the status response.
+
+        Input:
+            None.
+
+        Output:
+            None. Verifies filtering and distinct serials in the summary and details.
+
+        """
+        responses = {
+            "system/status.systemstatus": {"hostName": "node", "serialNumber": "LOCAL", "haStatus": "Active Passive"},
+            "system/status.hastatus": {"cfg_sync_state": "sync", "members": [
+                {"serialNumber": "LOCAL"}, {"serialNumber": "PEER", "password": "secret"}, {"serialNumber": "PEER"}]},
+        }
+        data = agent["collect"](lambda path: {"results": responses[path]})
+        self.assertNotIn("secret", json.dumps(data))
+        result, = plugin.check_function("FortiWeb System Summary", {}, parse([[json.dumps(data)]]))
+        self.assertEqual(result.details.count("LOCAL"), 1)
+        self.assertEqual(result.details.count("PEER"), 1)
+        self.assertIn("HA SN: PEER", result.summary)
+
     def test_system_services(self):
         """
-        Check named FortiWeb system fields, firmware details, standalone Uptime and host labels.
+        Check serial number and operation mode in System Summary, firmware details, standalone Uptime and host labels.
 
         Input:
             None.
@@ -272,13 +294,13 @@ class MonitoringTests(unittest.TestCase):
         self.assertEqual(dict(labels(section)), {
             "cmk/vendor": "fortinet", "fortinet/product": "fortiweb", "fortinet/model": "FWB-VM",
             "fortinet/deployment": "virtual", "fortinet/version": "7.6.8", "fortinet/ha_mode": "standalone"})
-        for field, expected in (("Hostname", "lab"), ("Version", "7.6.8"), ("Serial Number", "TEST123"),
-                                ("Platform Type", "FortiWeb-VM"), ("Operation Mode", "Reverse Proxy"),
-                                ("HA Mode", "Standalone")):
-            result, = plugin.check_function("FortiWeb System " + field, {}, section)
-            self.assertEqual((result.state, result.summary), (0, expected))
-            if field == "Version":
-                self.assertEqual(result.details, system["firmwareVersion"])
+        overview, = plugin.check_function("FortiWeb System Summary", {}, section)
+        self.assertEqual((overview.state, overview.summary), (0, "Hostname: lab, Platform Model: FortiWeb-VM, SN: TEST123, HA: Standalone, Operation Mode: Reverse Proxy"))
+        self.assertIn("Serial Number: TEST123", overview.details)
+        self.assertIn("Operation Mode: Reverse Proxy", overview.details)
+        result, = plugin.check_function("FortiWeb System Version", {}, section)
+        self.assertEqual((result.state, result.summary), (0, "7.6.8"))
+        self.assertEqual(result.details, system["firmwareVersion"])
         list(plugin.check_function("FortiWeb Uptime", {}, section))
         api.Metric.assert_called_with("uptime", 6300)
         self.assertIn("discovery", next(plugin.check_function("System", {}, section)).summary)
@@ -290,6 +312,9 @@ class MonitoringTests(unittest.TestCase):
         data["system"] = {"hostName": "lab"}
         section = parse([[json.dumps(data)]])
         self.assertEqual(dict(labels(section)), {"cmk/vendor": "fortinet", "fortinet/product": "fortiweb"})
+        overview, = plugin.check_function("FortiWeb System Summary", {}, section)
+        self.assertEqual(overview.state, 3)
+        self.assertEqual(overview.summary, "Hostname: lab, Platform Model: unavailable, SN: unavailable, HA: unavailable, Operation Mode: unavailable")
         for item in ("FortiWeb System Version", "FortiWeb Uptime", "FortiWeb System Platform Type"):
             self.assertEqual(next(plugin.check_function(item, {}, section)).state, 3)
 
@@ -408,7 +433,7 @@ class MonitoringTests(unittest.TestCase):
 
     def test_graph_coverage(self):
         """
-        Verify resource graphs, port and application statistics and the backend RTT graph.
+        Load graphs and Perf-O-Meters and verify resource, port, application and RTT graphs.
 
         Input:
             None.
@@ -423,7 +448,7 @@ class MonitoringTests(unittest.TestCase):
             "cmk.graphing.v1.metrics": SimpleNamespace(
                 Color=Mock(), DecimalNotation=str, StrictPrecision=int, Metric=SimpleNamespace, Unit=Mock()),
             "cmk.graphing.v1.perfometers": SimpleNamespace(
-                Closed=int, FocusRange=Mock(), Perfometer=SimpleNamespace),
+                Closed=int, Open=int, FocusRange=Mock(), Perfometer=SimpleNamespace, Bidirectional=SimpleNamespace, Stacked=SimpleNamespace),
         }
         with patch.dict(sys.modules, graph_api):
             definitions = runpy.run_path(str(ROOT / "graphing/fortiweb.py"))
